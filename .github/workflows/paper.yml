@@ -182,6 +182,22 @@ jobs:
           # literature links that it copies from home_page/.
           path: home_page/_site/
 
-      - name: Deploy to GitHub Pages
+      # deploy-pages can miss an artifact finalized a moment earlier in the same job
+      # (actions/deploy-pages#451): wait before deploying, and retry once a minute later.
+      - name: Wait for the website artifact to be listed
         if: steps.publish.outputs.publish == 'true'
+        run: sleep 15
+
+      - name: Deploy to GitHub Pages
+        id: deploy
+        if: steps.publish.outputs.publish == 'true'
+        continue-on-error: true
+        uses: actions/deploy-pages@cd2ce8fcbc39b97be8ca5fce6e763baed58fa128 # v5.0.0
+
+      - name: Wait before retrying the deployment
+        if: steps.publish.outputs.publish == 'true' && steps.deploy.outcome == 'failure'
+        run: sleep 60
+
+      - name: Deploy to GitHub Pages (retry)
+        if: steps.publish.outputs.publish == 'true' && steps.deploy.outcome == 'failure'
         uses: actions/deploy-pages@cd2ce8fcbc39b97be8ca5fce6e763baed58fa128 # v5.0.0
