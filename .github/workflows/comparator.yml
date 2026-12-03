@@ -1,4 +1,4 @@
-# Verify, with leanprover/comparator, that the project proves exactly the headline statements
+# Verify, with comparator (`lake comparator`), that the project proves exactly the headline statements
 # challenged under comparator/ — see comparator/README.md for the setup and its trust model.
 #
 # Manually triggered rather than per-push: the per-push value of a comparator run is drift
@@ -7,7 +7,7 @@
 # build. Trigger it after touching the headline statements, the comparator/ directory, or the
 # toolchain.
 #
-# The run uses --insecure (comparator's no-op landrun shim): sandboxing defends a *skeptical
+# The run uses --insecure (`lake comparator --inadvisably-no-sandbox`): sandboxing defends a *skeptical
 # reader* against a malicious repository, which is not CI's threat model — CI runs our own tree,
 # and the mathematical checks (statement identity, axiom check, kernel replay) are identical.
 name: Comparator

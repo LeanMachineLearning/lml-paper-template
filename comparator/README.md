@@ -1,6 +1,7 @@
 # Comparator setup
 
-Machine-checkable verification, with [leanprover/comparator](https://github.com/leanprover/comparator),
+Machine-checkable verification, with comparator (Lean's `lake comparator`, formerly
+[leanprover/comparator](https://github.com/leanprover/comparator)),
 that this repository proves the headline results claimed in [`formalization.yaml`](../formalization.yaml)
 without having to read or trust the Lean development in `PaperLib/`.
 

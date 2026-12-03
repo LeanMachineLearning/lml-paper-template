@@ -30,7 +30,10 @@ paper() {
     echo "not formalized: $lib still has sorry"
     return 1
   fi
-  if ! scripts/comparator-verify.sh --insecure > .tauceti/comparator.log 2>&1; then
+  # comparator's sandbox when bubblewrap is installed, none otherwise (the repository is our own)
+  local sandbox=()
+  command -v bwrap > /dev/null || sandbox=(--insecure)
+  if ! scripts/comparator-verify.sh ${sandbox[@]+"${sandbox[@]}"} > .tauceti/comparator.log 2>&1; then
     echo "not formalized: comparator fails, see .tauceti/comparator.log"
     return 1
   fi
