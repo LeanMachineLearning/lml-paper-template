@@ -60,7 +60,7 @@ button[aria-pressed="true"] { box-shadow: 0 0 0 1.5px var(--s1); font-weight: 60
 .tile.hero .value { font-size: 48px; line-height: 1.05; }
 .tile .detail { color: var(--ink-2); font-size: 12.5px; margin-top: 2px; }
 .slots { display: grid; grid-template-columns: repeat(auto-fill, minmax(330px, 1fr)); gap: 12px; margin-bottom: 16px; }
-.slot { background: var(--surface); border-radius: 10px; box-shadow: 0 0 0 1px var(--ring); padding: 12px 14px; min-width: 0; }
+.slot { background: var(--surface); border-radius: 10px; box-shadow: 0 0 0 1px var(--ring); padding: 12px 14px; min-width: 0; overflow-wrap: anywhere; }
 .slot .head { display: flex; align-items: center; gap: 8px; font-weight: 600; }
 .slot .head .right { margin-left: auto; font-weight: 400; color: var(--ink-2); font-size: 12.5px; }
 .slot .job { margin: 6px 0; cursor: pointer; }
@@ -403,15 +403,23 @@ function renderSlots() {
 }
 
 // ---------- timeline
+function live() {
+  return S.loop.running || S.rounds.some(r => r.running) || S.others.some(o => o.running)
+    || S.workers.some(w => w.runs.some(r => r.outcome === "running"));
+}
+// From the first activity to now, or to the last activity when nothing runs. A pull request counts at
+// its opening only: merges come days after the run, and would leave the view empty.
 function extent() {
-  const ts = [];
-  for (const r of S.rounds) ts.push(r.start);
-  for (const o of S.others) ts.push(o.start);
-  for (const w of S.workers) for (const r of w.runs) ts.push(r.start);
-  for (const p of S.prs || []) ts.push(p.created);
-  for (const e of S.events) ts.push(e.time);
-  const lo = Math.min(...ts.filter(Boolean), now() - 3600);
-  return [lo, now()];
+  const starts = [], ends = [];
+  const add = (a, b) => { if (a) starts.push(a); if (b || a) ends.push(b || a); };
+  for (const r of S.rounds) add(r.start, r.end);
+  for (const o of S.others) add(o.start, o.end);
+  for (const w of S.workers) for (const r of w.runs) add(r.start, r.end);
+  for (const p of S.prs || []) add(p.created);
+  for (const e of S.events) add(e.time);
+  const T = now();
+  const hi = live() || !ends.length ? T : Math.min(T, Math.max(...ends));
+  return [Math.min(...starts, hi - 3600), hi];
 }
 const RANGES = [["1 h", 3600], ["6 h", 6 * 3600], ["24 h", 86400], ["3 d", 3 * 86400], ["7 d", 7 * 86400], ["All", null]];
 function setRange(r) {
@@ -422,12 +430,17 @@ function setRange(r) {
 }
 function applyRange() {
   const [lo, hi] = extent();
-  const end = now();
   if (TL.range == null) {
-    const pad = (end - lo) * 0.02 + 60;
-    TL.start = lo - pad; TL.end = end + pad;
+    const pad = (hi - lo) * 0.02 + 60;
+    TL.start = lo - pad; TL.end = hi + pad;
   } else {
-    TL.start = end - TL.range; TL.end = end + TL.range * 0.03;
+    TL.start = hi - TL.range; TL.end = hi + TL.range * 0.03;
+  }
+  // room on the right for the label of a pull request opened near the end
+  const PW = plotWidth();
+  for (const p of S.prs || []) {
+    const f = 1 - (prWidth(p) + 4) / PW;
+    if (p.created > TL.start && f > 0.5) TL.end = Math.max(TL.end, TL.start + (p.created - TL.start) / f);
   }
 }
 function renderRanges() {
@@ -445,7 +458,40 @@ function pack(items, start, end) {
   return rows.map(r => r.items);
 }
 
-function lanes() {
+// A pull request is a marker at its opening, with its number and item beside it: it is merged days later.
+// Those opened within a marker's width of each other share one marker, until a zoom separates them.
+const prText = p => `#${p.number}${p.item ? " " + p.item : ""}`;
+const labelWidth = text => 10 + 6.4 * text.length;  // from the marker's center to the label's end
+const prWidth = p => labelWidth(prText(p));
+const prColor = ps => ps.some(p => p.state === "OPEN") ? "--s1" : ps.some(p => p.state === "MERGED") ? "--good" : "--neutral";
+function prGroups(prs, spp) {
+  const groups = [];
+  for (const p of [...prs].sort((a, b) => a.created - b.created)) {
+    const g = groups[groups.length - 1];
+    if (g && p.created - g[0].created < 14 * spp) g.push(p); else groups.push([p]);
+  }
+  return groups;
+}
+function prMark(ps, T) {
+  const p = ps[0];
+  if (ps.length > 1) {
+    const text = `${ps.length} PRs`;
+    return { t: p.created, shape: "pr", text, width: labelWidth(text), color: prColor(ps),
+      tip: () => tipLines(`${ps.length} pull requests`, `opened ${fmtTime(p.created, true)} → ${fmtTime(ps[ps.length - 1].created, true)}`,
+        [...ps.slice(0, 12).map(q => `${prText(q)} · ${q.state.toLowerCase()} · ${short(q.title, 48)}`),
+         ps.length > 12 ? `and ${ps.length - 12} more: zoom in, or see the table` : "zoom in to tell them apart"]),
+      click: () => document.getElementById("prs").scrollIntoView({ behavior: "smooth" }) };
+  }
+  return { t: p.created, shape: "pr", text: prText(p), width: prWidth(p), color: prColor(ps),
+    tip: () => tipLines(p.title, `#${p.number}${p.item ? " · " + p.item : ""} · ${p.state.toLowerCase()}${p.review ? " · " + p.review.toLowerCase().replace(/_/g, " ") : ""}`,
+      [`Opened ${fmtTime(p.created, true)}`, p.merged ? `Merged ${fmtTime(p.merged, true)}, after ${fmtDur(p.merged - p.created)}`
+        : p.closed ? `Closed ${fmtTime(p.closed, true)}, after ${fmtDur(p.closed - p.created)}` : `Open for ${fmtDur(T - p.created)}`]),
+    click: () => window.open(p.url, "_blank", "noopener") };
+}
+const TL_LW = 128;
+const plotWidth = () => Math.max(500, document.getElementById("timeline").clientWidth) - TL_LW - 8;
+
+function lanes(spp) {
   const T = now();
   const L = [];
   const roundTip = r => tipLines(jobText(r), `${slotName(r.slot)} · ${outcomeOf(r).label}`,
@@ -490,15 +536,11 @@ function lanes() {
     click: () => openRound(o.id) });
   pack(yours, o => o.start, o => o.end).forEach((row, i) => L.push({ label: i ? "" : "Your sessions", kind: "bars", items: row.map(otherItem) }));
   if (manual.length) L.push({ label: "Rounds by hand", kind: "bars", items: manual.map(otherItem) });
-  const prs = S.prs || [];
-  const prEnd = p => p.merged || p.closed || T;
-  pack(prs, p => p.created, prEnd).forEach((row, i) => L.push({ label: i ? "" : "Pull requests", kind: "bars", items: row.map(p => ({
-    start: p.created, end: prEnd(p), running: false,
-    color: p.state === "MERGED" ? "--good" : p.state === "OPEN" ? "--s1" : "--neutral",
-    text: `#${p.number}${p.item ? " " + p.item : ""}`,
-    tip: () => tipLines(p.title, `#${p.number}${p.item ? " · " + p.item : ""} · ${p.state.toLowerCase()}${p.review ? " · " + p.review.toLowerCase().replace(/_/g, " ") : ""}`,
-      [`Opened ${fmtTime(p.created, true)}`, p.merged ? `Merged ${fmtTime(p.merged, true)}` : p.closed ? `Closed ${fmtTime(p.closed, true)}` : null]),
-    click: () => window.open(p.url, "_blank", "noopener") })) }));
+  // only those in view take rows: a lane of rows for the pull requests of other days would stay empty
+  const prs = (S.prs || []).filter(p => p.created + prWidth(p) * spp >= TL.start && p.created - 8 * spp <= TL.end);
+  const prRows = pack(prGroups(prs, spp).map(ps => prMark(ps, T)), m => m.t - 8 * spp, m => m.t + (m.width + 10) * spp);
+  if (!prRows.length && S.prs && S.prs.length) prRows.push([]);
+  prRows.forEach((row, i) => L.push({ label: i ? "" : "Pull requests", kind: "bars", items: [], marks: row }));
   return L;
 }
 
@@ -511,8 +553,8 @@ function niceStep(span, px) {
 function renderTimeline() {
   const box = document.getElementById("timeline");
   const W = Math.max(500, box.clientWidth);
-  const LW = 128, PW = W - LW - 8, laneH = 24, top = 6;
-  const Ls = lanes();
+  const LW = TL_LW, PW = W - LW - 8, laneH = 24, top = 6;
+  const Ls = lanes((TL.end - TL.start) / PW);
   const H = top + Ls.length * laneH + 26;
   const x = t => LW + (t - TL.start) / (TL.end - TL.start) * PW;
   const svg = s("svg", { width: W, height: H, viewBox: `0 0 ${W} ${H}` });
@@ -579,12 +621,13 @@ function renderTimeline() {
     }
     for (const m of lane.marks || []) {
       const X = x(m.t), cy = y0 + laneH / 2;
-      if (X < LW - 6 || X > LW + PW + 6) continue;
+      if (X < LW - 6 - (m.width || 0) || X > LW + PW + 6) continue;
       const g = s("g", {});
-      g.append(s("rect", { x: X - 8, y: y0 + 1, width: 16, height: laneH - 2, fill: "transparent" }));
+      g.append(s("rect", { x: X - 8, y: y0 + 1, width: 16 + (m.width || 0), height: laneH - 2, fill: "transparent" }));
       const fill = css(m.color), ring = css("--surface");
+      if (m.text) g.append(s("text", { x: X + 9, y: cy + 4, style: "fill:var(--ink-2);font-size:11px;pointer-events:none" }, m.text));
       if (m.shape === "run") g.append(s("path", { d: `M${X - 4},${cy - 6} L${X + 6},${cy} L${X - 4},${cy + 6} Z`, fill, stroke: ring, "stroke-width": 1.5 }));
-      else if (m.shape === "comparator") g.append(s("path", { d: `M${X},${cy - 6} L${X + 6},${cy} L${X},${cy + 6} L${X - 6},${cy} Z`, fill, stroke: ring, "stroke-width": 1.5 }));
+      else if (m.shape === "comparator" || m.shape === "pr") g.append(s("path", { d: `M${X},${cy - 6} L${X + 6},${cy} L${X},${cy + 6} L${X - 6},${cy} Z`, fill, stroke: ring, "stroke-width": 1.5 }));
       else if (m.shape === "milestone" || m.shape === "done") g.append(s("circle", { cx: X, cy, r: 6, fill, stroke: ring, "stroke-width": 2 }));
       else g.append(s("rect", { x: X - 5, y: cy - 5, width: 10, height: 10, rx: 2, fill, stroke: ring, "stroke-width": 1.5 }));
       bind(g, m); plot.append(g);
