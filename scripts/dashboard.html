@@ -1,0 +1,992 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>formalize.sh</title>
+<style>
+:root {
+  color-scheme: light;
+  --page: #f9f9f9; --surface: #ffffff; --ink: #191919; --ink-2: #666666; --grid: #e7e7e7;
+  --axis: #c2c2c2; --ring: rgba(11,11,11,0.10); --wash: rgba(11,11,11,0.04);
+  --s1: #257de0; --s2: #f47230; --s3: #00b894; --s7: #6a4ce2;
+  --good: #0aac23; --warning: #fbb315; --serious: #f18a59; --critical: #dc3c3d; --neutral: #a3a3a3;
+  --good-text: #006c10; --bad-text: #b3261e;
+}
+@media (prefers-color-scheme: dark) {
+  :root:where(:not([data-theme="light"])) {
+    color-scheme: dark;
+    --page: #0b0b0b; --surface: #191919; --ink: #efefef; --ink-2: #9c9c9c; --grid: #303030;
+    --axis: #474747; --ring: rgba(255,255,255,0.10); --wash: rgba(255,255,255,0.05);
+    --s1: #338ced; --s2: #e76624; --s3: #00a888; --s7: #9887ef;
+    --neutral: #5c5c5c; --good-text: #53c556; --bad-text: #eb6263;
+  }
+}
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --page: #0b0b0b; --surface: #191919; --ink: #efefef; --ink-2: #9c9c9c; --grid: #303030;
+  --axis: #474747; --ring: rgba(255,255,255,0.10); --wash: rgba(255,255,255,0.05);
+  --s1: #338ced; --s2: #e76624; --s3: #00a888; --s7: #9887ef;
+  --neutral: #5c5c5c; --good-text: #53c556; --bad-text: #eb6263;
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--page); color: var(--ink);
+  font: 14px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; }
+a { color: var(--s1); text-decoration: none; }
+a:hover { text-decoration: underline; }
+main { max-width: 1500px; margin: 0 auto; padding: 16px 20px 60px; }
+header { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; margin-bottom: 14px; }
+header h1 { font-size: 20px; font-weight: 600; margin: 0; }
+header .sub { color: var(--ink-2); font-size: 13px; }
+.spacer { flex: 1; }
+.pill { display: inline-flex; align-items: center; gap: 6px; padding: 3px 10px; border-radius: 999px;
+  background: var(--surface); box-shadow: 0 0 0 1px var(--ring); font-size: 13px; }
+.dot { width: 8px; height: 8px; border-radius: 50%; display: inline-block; flex: none; }
+.pulse { animation: pulse 1.6s ease-in-out infinite; }
+@keyframes pulse { 50% { opacity: 0.35; } }
+@media (prefers-reduced-motion: reduce) { .pulse { animation: none; } }
+button { font: inherit; color: var(--ink); background: var(--surface); border: 0; box-shadow: 0 0 0 1px var(--ring);
+  border-radius: 6px; padding: 3px 10px; cursor: pointer; }
+button:hover { background: var(--wash); }
+button[aria-pressed="true"] { box-shadow: 0 0 0 1.5px var(--s1); font-weight: 600; }
+.card { background: var(--surface); border-radius: 10px; box-shadow: 0 0 0 1px var(--ring); padding: 14px 16px;
+  margin-bottom: 16px; }
+.card h2 { font-size: 15px; font-weight: 600; margin: 0 0 10px; display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.card h2 .note { font-weight: 400; color: var(--ink-2); font-size: 12.5px; }
+.tiles { display: grid; grid-template-columns: 1.4fr repeat(5, 1fr); gap: 12px; margin-bottom: 16px; }
+.tile { background: var(--surface); border-radius: 10px; box-shadow: 0 0 0 1px var(--ring); padding: 12px 14px; }
+.tile .label { color: var(--ink-2); font-size: 12.5px; }
+.tile .value { font-size: 24px; font-weight: 600; margin-top: 2px; }
+.tile.hero .value { font-size: 48px; line-height: 1.05; }
+.tile .detail { color: var(--ink-2); font-size: 12.5px; margin-top: 2px; }
+.slots { display: grid; grid-template-columns: repeat(auto-fill, minmax(330px, 1fr)); gap: 12px; margin-bottom: 16px; }
+.slot { background: var(--surface); border-radius: 10px; box-shadow: 0 0 0 1px var(--ring); padding: 12px 14px; min-width: 0; }
+.slot .head { display: flex; align-items: center; gap: 8px; font-weight: 600; }
+.slot .head .right { margin-left: auto; font-weight: 400; color: var(--ink-2); font-size: 12.5px; }
+.slot .job { margin: 6px 0; cursor: pointer; }
+.slot .job:hover { text-decoration: underline; }
+.slot ul { list-style: none; padding: 0; margin: 6px 0 0; font-size: 12.5px; color: var(--ink-2); }
+.slot li { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.slot li .t { font-variant-numeric: tabular-nums; margin-right: 6px; }
+.slot .text { font-size: 12.5px; color: var(--ink-2); margin-top: 6px; border-left: 2px solid var(--grid); padding-left: 8px;
+  max-height: 5.8em; overflow: hidden; }
+.warn { color: var(--bad-text); font-size: 12.5px; margin-top: 4px; }
+.grid2 { display: grid; grid-template-columns: 1.3fr 1fr 1fr; gap: 16px; }
+.grid2 .card { min-width: 0; }
+svg text { fill: var(--ink-2); font-size: 11px; font-variant-numeric: tabular-nums; }
+svg .lane-label { fill: var(--ink); font-size: 12px; }
+#timeline { position: relative; user-select: none; touch-action: none; }
+#timeline svg { display: block; cursor: grab; }
+#timeline svg.dragging { cursor: grabbing; }
+.legend { display: flex; gap: 14px; flex-wrap: wrap; font-size: 12.5px; color: var(--ink-2); margin-top: 8px; }
+.legend span { display: inline-flex; align-items: center; gap: 6px; }
+.legend i { width: 14px; height: 10px; border-radius: 2px; display: inline-block; }
+.legend i.line { height: 2px; }
+table { border-collapse: collapse; width: 100%; font-size: 13px; }
+th { text-align: left; font-weight: 600; color: var(--ink-2); font-size: 12px; padding: 6px 8px;
+  border-bottom: 1px solid var(--axis); white-space: nowrap; cursor: pointer; }
+td { padding: 5px 8px; border-bottom: 1px solid var(--grid); vertical-align: top; }
+td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+td.time { white-space: nowrap; font-variant-numeric: tabular-nums; color: var(--ink-2); }
+tr.click { cursor: pointer; }
+tr.click:hover td { background: var(--wash); }
+.badge { display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; }
+.muted { color: var(--ink-2); }
+.scroll { max-height: 420px; overflow: auto; }
+pre { white-space: pre-wrap; word-break: break-word; font: 12.5px/1.45 ui-monospace, SFMono-Regular, Menlo, monospace;
+  margin: 0; }
+#console pre { max-height: 360px; overflow: auto; }
+#tip { position: fixed; pointer-events: none; z-index: 20; background: var(--surface); color: var(--ink);
+  box-shadow: 0 0 0 1px var(--ring), 0 6px 20px rgba(0,0,0,0.18); border-radius: 8px; padding: 8px 10px;
+  font-size: 12.5px; max-width: 420px; display: none; }
+#tip .v { font-weight: 600; font-size: 13.5px; }
+#tip .k { color: var(--ink-2); }
+#tip .row { display: flex; align-items: center; gap: 6px; }
+#tip .key { width: 12px; height: 2px; display: inline-block; }
+#drawer { position: fixed; top: 0; right: 0; bottom: 0; width: min(720px, 96vw); background: var(--surface);
+  box-shadow: -8px 0 30px rgba(0,0,0,0.2); z-index: 30; transform: translateX(105%); transition: transform 0.18s ease;
+  display: flex; flex-direction: column; }
+#drawer.open { transform: none; }
+#drawer .top { display: flex; align-items: center; gap: 10px; padding: 14px 16px; border-bottom: 1px solid var(--grid); }
+#drawer .top h3 { margin: 0; font-size: 15px; flex: 1; }
+#drawer .body { overflow: auto; padding: 14px 16px; }
+#drawer dl { display: grid; grid-template-columns: max-content 1fr; gap: 4px 14px; margin: 0 0 14px; font-size: 13px; }
+#drawer dt { color: var(--ink-2); }
+#drawer dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
+#drawer h4 { font-size: 13px; margin: 16px 0 6px; }
+.tools { font-size: 12.5px; }
+.tools td { padding: 2px 6px; border: 0; }
+.tools td.tool { color: var(--ink-2); white-space: nowrap; }
+.err { color: var(--bad-text); }
+.hint { color: var(--ink-2); font-size: 12px; }
+@media (max-width: 1100px) { .tiles { grid-template-columns: repeat(3, 1fr); } .grid2 { grid-template-columns: 1fr; } }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <div>
+      <h1 id="title">formalize.sh</h1>
+      <div class="sub" id="subtitle"></div>
+    </div>
+    <span class="pill" id="status"><span class="dot"></span><span>Loading…</span></span>
+    <div class="spacer"></div>
+    <span class="sub" id="updated"></span>
+    <button id="theme" title="Light or dark">◐</button>
+  </header>
+
+  <section class="tiles" id="tiles"></section>
+  <section class="slots" id="slots"></section>
+
+  <section class="card">
+    <h2>Timeline
+      <span id="ranges"></span>
+      <span class="note">Drag to pan, Ctrl + wheel to zoom, click a bar for its details.</span>
+    </h2>
+    <div id="timeline"></div>
+    <div class="legend" id="tl-legend"></div>
+  </section>
+
+  <section class="grid2">
+    <div class="card"><h2>Cost over time <span class="note" id="cost-note"></span><span class="spacer"></span><button data-table="cost">Table</button></h2><div id="cost-chart"></div></div>
+    <div class="card"><h2>Sorries left <span class="spacer"></span><button data-table="sorry">Table</button></h2><div id="sorry-chart"></div></div>
+    <div class="card"><h2>Cost by job <span class="spacer"></span><button data-table="jobs">Table</button></h2><div id="jobs-chart"></div></div>
+  </section>
+
+  <section class="card">
+    <h2>Rounds <span class="note" id="rounds-note"></span></h2>
+    <div class="scroll" id="rounds"></div>
+  </section>
+
+  <section class="card">
+    <h2>Pull requests to LMLExplore <span class="note" id="prs-note"></span></h2>
+    <div id="prs"></div>
+  </section>
+
+  <section class="card">
+    <h2>Tau Ceti workers</h2>
+    <div id="workers"></div>
+  </section>
+
+  <section class="card">
+    <h2>Roadmap items <span class="note">PAPER_ROADMAP.md</span></h2>
+    <div class="scroll" id="items"></div>
+  </section>
+
+  <section class="card">
+    <h2>Your sessions in the folder <span class="note">phase 1, decisions, rounds run by hand</span></h2>
+    <div class="scroll" id="others"></div>
+  </section>
+
+  <section class="card" id="console">
+    <h2>Output of formalize.sh <span class="note">.tauceti/formalize.log</span></h2>
+    <pre id="console-text"></pre>
+  </section>
+</main>
+
+<div id="tip" role="tooltip"></div>
+<aside id="drawer" aria-hidden="true">
+  <div class="top"><h3 id="d-title"></h3><button id="d-close">Close</button></div>
+  <div class="body" id="d-body"></div>
+</aside>
+
+<script>
+"use strict";
+let S = null;            // the last state
+const TL = { start: 0, end: 0, range: null, follow: true };
+const tables = {};        // which charts show their table
+
+// ---------- helpers
+const SVGNS = "http://www.w3.org/2000/svg";
+function h(tag, attrs, ...kids) {
+  const el = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs || {})) {
+    if (v == null || v === false) continue;
+    if (k === "class") el.className = v;
+    else if (k === "style") el.style.cssText = v;
+    else if (k.startsWith("on")) el.addEventListener(k.slice(2), v);
+    else el.setAttribute(k, v);
+  }
+  for (const c of kids.flat()) if (c != null && c !== false) el.append(c instanceof Node ? c : String(c));
+  return el;
+}
+function s(tag, attrs, ...kids) {
+  const el = document.createElementNS(SVGNS, tag);
+  for (const [k, v] of Object.entries(attrs || {})) {
+    if (v == null) continue;
+    if (k.startsWith("on")) el.addEventListener(k.slice(2), v); else el.setAttribute(k, v);
+  }
+  for (const c of kids.flat()) if (c != null) el.append(c instanceof Node ? c : String(c));
+  return el;
+}
+const css = name => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+const now = () => S ? S.now + (Date.now() / 1000 - S.fetched) : Date.now() / 1000;
+function fmtCost(c, est) {
+  if (c == null) return "–";
+  const v = c >= 100 ? c.toFixed(0) : c.toFixed(2);
+  return (est ? "≈ $" : "$") + v;
+}
+function fmtDur(sec) {
+  if (sec == null || !isFinite(sec)) return "–";
+  sec = Math.max(0, Math.round(sec));
+  if (sec < 60) return sec + " s";
+  const m = Math.round(sec / 60);
+  if (m < 60) return m + " min";
+  const hh = Math.floor(m / 60), mm = m % 60;
+  if (hh < 48) return hh + " h " + String(mm).padStart(2, "0");
+  return Math.floor(hh / 24) + " d " + (hh % 24) + " h";
+}
+function fmtTime(t, withDate) {
+  if (!t) return "–";
+  const d = new Date(t * 1000), today = new Date(now() * 1000);
+  const hm = d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+  if (!withDate && d.toDateString() === today.toDateString()) return hm;
+  return d.toLocaleDateString([], { month: "short", day: "numeric" }) + ", " + hm;
+}
+function ago(t) { return t ? fmtDur(now() - t) + " ago" : "–"; }
+function fmtTok(n) { return n == null ? "–" : n >= 1e6 ? (n / 1e6).toFixed(1) + "M" : n >= 1e3 ? Math.round(n / 1e3) + "K" : String(n); }
+function short(str, n) { str = String(str || ""); return str.length <= n ? str : str.slice(0, n - 1) + "…"; }
+
+const OUTCOMES = {
+  running: { label: "Running", color: "--s1" },
+  landed: { label: "Landed a commit", color: "--good" },
+  done: { label: "Done", color: "--good" },
+  nothing: { label: "Nothing to do", color: "--neutral" },
+  idle: { label: "No commit", color: "--warning" },
+  setup: { label: "Setup problem", color: "--serious" },
+  failed: { label: "Failed", color: "--critical" },
+  stopped: { label: "Stopped", color: "--neutral" },
+};
+function outcomeOf(r) {
+  if (r.outcome === "nothing" && /No free area/.test(r.job || "")) return { label: "No free area", color: "--neutral" };
+  return OUTCOMES[r.outcome] || { label: r.outcome || "?", color: "--neutral" };
+}
+function badge(o) { return h("span", { class: "badge" }, h("span", { class: "dot", style: `background:var(${o.color})` }), o.label); }
+function slotName(slot) { return slot == null ? "Rounds" : slot === "bump" ? "Bump" : "Slot " + slot; }
+function jobText(r) {
+  if (r.job) return r.job;
+  if (r.running) return "Choosing its job…";
+  return r.outcome === "failed" ? "Failed before choosing a job" : "–";
+}
+
+// ---------- tooltip
+const tip = document.getElementById("tip");
+function showTip(ev, lines) {
+  tip.replaceChildren(...lines);
+  tip.style.display = "block";
+  const r = tip.getBoundingClientRect();
+  let x = ev.clientX + 14, y = ev.clientY + 14;
+  if (x + r.width > innerWidth - 8) x = ev.clientX - r.width - 14;
+  if (y + r.height > innerHeight - 8) y = ev.clientY - r.height - 14;
+  tip.style.left = Math.max(4, x) + "px"; tip.style.top = Math.max(4, y) + "px";
+}
+function hideTip() { tip.style.display = "none"; }
+function tipLines(value, key, extra) {
+  const out = [h("div", { class: "v" }, value)];
+  if (key) out.push(h("div", {}, key));
+  for (const e of extra || []) if (e) out.push(h("div", { class: "k" }, e));
+  return out;
+}
+
+// ---------- header and tiles
+function renderHeader() {
+  document.getElementById("title").textContent = S.title || "formalize.sh";
+  const sub = document.getElementById("subtitle");
+  sub.replaceChildren(
+    S.repo ? h("a", { href: "https://github.com/" + S.repo, target: "_blank", rel: "noopener" }, S.repo) : "",
+    S.repo ? " · " : "", S.root);
+  document.title = (S.title || "Paper") + " · formalize.sh";
+  const st = document.getElementById("status");
+  let color = "--neutral", text, pulse = false;
+  const L = S.loop;
+  const running = S.rounds.filter(r => r.running).length;
+  if (L.running) {
+    color = "--s1"; pulse = true;
+    if (S.waiting) text = `Running · waiting until ${fmtTime(+S.waiting.until)}: ${S.waiting.reason || ""}`;
+    else text = `Running · ${running} round${running === 1 ? "" : "s"} now · up to ${L.agents} at once`;
+  } else if (S.last_stop && S.last_stop.event === "stuck") {
+    color = "--critical"; text = "Stopped: " + short(S.last_stop.reason, 140);
+  } else if (S.last_stop && S.last_stop.event === "done") {
+    color = "--good"; text = "Done: formalized and contributed";
+  } else if (L.formalized) {
+    color = "--good"; text = "Not running · the paper is formalized";
+  } else text = "Not running";
+  st.replaceChildren(h("span", { class: "dot" + (pulse ? " pulse" : ""), style: `background:var(${color})` }), h("span", {}, text));
+  st.title = text;
+  document.getElementById("updated").textContent = "Updated " + new Date().toLocaleTimeString();
+}
+
+function costs() {
+  const rounds = S.rounds.reduce((a, r) => a + (r.cost || 0), 0);
+  const workers = S.workers.reduce((a, w) => a + w.runs.reduce((b, r) => b + (r.cost || 0), 0), 0);
+  const yours = S.others.reduce((a, o) => a + (o.cost || 0), 0);
+  const est = S.rounds.some(r => r.estimated) || S.workers.some(w => w.runs.some(r => r.estimated)) || S.others.some(o => o.estimated);
+  return { rounds, workers, yours, total: rounds + workers + yours, est };
+}
+
+function renderTiles() {
+  const c = costs();
+  const R = S.rounds.filter(r => r.slot !== "bump");
+  const n = k => R.filter(r => r.outcome === k).length;
+  const landed = n("landed");
+  const st = (S.headline && S.headline.statuses) || {};
+  const total = Object.values(st).reduce((a, b) => a + b, 0);
+  const prs = S.prs || [];
+  const first = Math.min(...R.map(r => r.start).filter(Boolean), Infinity);
+  const tiles = [
+    h("div", { class: "tile hero" }, h("div", { class: "label" }, "Total cost (API prices)"),
+      h("div", { class: "value" }, fmtCost(c.total, c.est)),
+      h("div", { class: "detail" }, `Rounds ${fmtCost(c.rounds)} · workers ${fmtCost(c.workers)} · your sessions ${fmtCost(c.yours)}`)),
+    h("div", { class: "tile" }, h("div", { class: "label" }, "Rounds"), h("div", { class: "value" }, R.length),
+      h("div", { class: "detail" }, `${landed} landed · ${n("nothing")} with nothing to do · ${n("failed") + n("setup") + n("idle")} without a commit`)),
+    h("div", { class: "tile" }, h("div", { class: "label" }, "Cost per landed round"),
+      h("div", { class: "value" }, landed ? fmtCost(c.rounds / landed) : "–"),
+      h("div", { class: "detail" }, isFinite(first) ? `${fmtDur(now() - first)} since the first round` : "no round yet")),
+    h("div", { class: "tile" }, h("div", { class: "label" }, "Sorries left"), h("div", { class: "value" }, S.sorry.sorries),
+      h("div", { class: "detail" }, S.sorry.sorries ? `in ${S.sorry.files} file${S.sorry.files === 1 ? "" : "s"}` : "none in the library")),
+    h("div", { class: "tile" }, h("div", { class: "label" }, "Headline results proved"),
+      h("div", { class: "value" }, total ? `${st.proved || 0} / ${total}` : "–"),
+      h("div", { class: "detail" }, st.blocked ? `${st.blocked} blocked: /lml:formalize-paper decide` : "none blocked")),
+    h("div", { class: "tile" }, h("div", { class: "label" }, "Pull requests"),
+      h("div", { class: "value" }, S.prs ? prs.length : "…"),
+      h("div", { class: "detail" }, S.prs ? `${prs.filter(p => p.state === "OPEN").length} open · ${prs.filter(p => p.state === "MERGED").length} merged · ${prs.filter(p => p.state === "CLOSED").length} closed` : (S.gh_error || "asking GitHub…"))),
+  ];
+  document.getElementById("tiles").replaceChildren(...tiles);
+}
+
+// ---------- slots
+function activityList(acts) {
+  return h("ul", {}, (acts || []).slice(-6).reverse().map(a =>
+    h("li", { title: a.desc }, h("span", { class: "t" }, fmtTime(a.time)), h("b", {}, a.tool), " ", a.desc)));
+}
+function renderSlots() {
+  const cards = [];
+  const slots = S.slots.length ? S.slots : [{ slot: null }];
+  const keys = S.loop.agents > 1 || S.slots.some(x => x.exists) ? slots.map(x => x.slot) : [null];
+  for (const k of keys) {
+    const info = S.slots.find(x => x.slot === k) || {};
+    const rs = S.rounds.filter(r => (k == null ? r.slot == null || r.slot === "bump" : r.slot === k));
+    const cur = rs.find(r => r.running);
+    const last = rs[rs.length - 1];
+    const kids = [];
+    if (cur) {
+      kids.push(h("div", { class: "head" }, h("span", { class: "dot pulse", style: "background:var(--s1)" }), slotName(cur.slot),
+        h("span", { class: "right" }, `${fmtDur(now() - cur.start)} · ${fmtCost(cur.cost, cur.estimated)}`)));
+      kids.push(h("div", { class: "job", onclick: () => openRound(cur.id) }, info.claim ? info.claim.split("\n")[0] : jobText(cur)));
+      kids.push(activityList(cur.activity));
+      if (cur.last_text) kids.push(h("div", { class: "text" }, cur.last_text));
+    } else {
+      kids.push(h("div", { class: "head" }, h("span", { class: "dot", style: `background:var(${last ? outcomeOf(last).color : "--neutral"})` }),
+        slotName(k), h("span", { class: "right" }, last ? `idle · last round ended ${ago(last.end)}` : "no round yet")));
+      if (last) kids.push(h("div", { class: "job", onclick: () => openRound(last.id) }, badge(outcomeOf(last)),
+        jobText(last) === outcomeOf(last).label ? null : " · " + jobText(last)));
+    }
+    if (info.unlanded) kids.push(h("div", { class: "warn" }, `${info.unlanded} commit(s) not landed yet: the slot's next round lands them`));
+    if (info.changes && !cur) kids.push(h("div", { class: "warn" }, "Uncommitted changes: the slot's next round takes them up"));
+    cards.push(h("div", { class: "slot" }, kids));
+  }
+  for (const w of S.workers) {
+    const cur = w.runs.find(r => r.outcome === "running");
+    const last = w.runs[w.runs.length - 1];
+    const kids = [h("div", { class: "head" },
+      h("span", { class: "dot" + (cur ? " pulse" : ""), style: `background:var(${cur ? "--s1" : w.alive ? "--good" : "--neutral"})` }),
+      "Worker " + w.id,
+      h("span", { class: "right" }, cur ? `${fmtDur(now() - cur.start)} · ${fmtCost(cur.cost, cur.estimated)}` :
+        `${w.state || "?"}${w.enabled === false ? " · off" : ""}`))];
+    if (cur) { kids.push(h("div", { class: "job" }, cur.job)); kids.push(activityList(cur.activity)); }
+    else if (last) kids.push(h("div", { class: "job muted" }, `Last run ended ${ago(last.end)}: ${last.job}`));
+    const why = w.failure_reason || w.wait_detail || w.wait_reason || w.detail;
+    if (why && !cur) kids.push(h("div", { class: "muted", style: "font-size:12.5px" }, why));
+    cards.push(h("div", { class: "slot" }, kids));
+  }
+  document.getElementById("slots").replaceChildren(...cards);
+}
+
+// ---------- timeline
+function extent() {
+  const ts = [];
+  for (const r of S.rounds) ts.push(r.start);
+  for (const o of S.others) ts.push(o.start);
+  for (const w of S.workers) for (const r of w.runs) ts.push(r.start);
+  for (const p of S.prs || []) ts.push(p.created);
+  for (const e of S.events) ts.push(e.time);
+  const lo = Math.min(...ts.filter(Boolean), now() - 3600);
+  return [lo, now()];
+}
+const RANGES = [["1 h", 3600], ["6 h", 6 * 3600], ["24 h", 86400], ["3 d", 3 * 86400], ["7 d", 7 * 86400], ["All", null]];
+function setRange(r) {
+  TL.range = r; TL.follow = true;
+  applyRange();
+  renderTimeline();
+  renderRanges();
+}
+function applyRange() {
+  const [lo, hi] = extent();
+  const end = now();
+  if (TL.range == null) {
+    const pad = (end - lo) * 0.02 + 60;
+    TL.start = lo - pad; TL.end = end + pad;
+  } else {
+    TL.start = end - TL.range; TL.end = end + TL.range * 0.03;
+  }
+}
+function renderRanges() {
+  document.getElementById("ranges").replaceChildren(...RANGES.map(([label, sec]) =>
+    h("button", { "aria-pressed": TL.follow && TL.range === sec ? "true" : "false", onclick: () => setRange(sec) }, label)));
+}
+
+function pack(items, start, end) {
+  const rows = [];
+  for (const it of [...items].sort((a, b) => start(a) - start(b))) {
+    let row = rows.find(r => r.last <= start(it));
+    if (!row) { row = { last: -Infinity, items: [] }; rows.push(row); }
+    row.items.push(it); row.last = end(it) + 60;
+  }
+  return rows.map(r => r.items);
+}
+
+function lanes() {
+  const T = now();
+  const L = [];
+  const roundTip = r => tipLines(jobText(r), `${slotName(r.slot)} · ${outcomeOf(r).label}`,
+    [`${fmtTime(r.start, true)} → ${r.running ? "now" : fmtTime(r.end)} (${fmtDur((r.end || T) - r.start)})`,
+     `Cost ${fmtCost(r.cost, r.estimated)}`, r.commit ? "Commit " + r.commit.sha.slice(0, 7) : null]);
+  L.push({ label: "Commits", kind: "ticks", items: S.commits.map(c => ({
+    t: c.time, color: c.kind ? "--ink-2" : "--axis",
+    tip: () => tipLines(c.subject, c.sha.slice(0, 7) + " · " + fmtTime(c.time, true)),
+    click: S.repo ? () => window.open(`https://github.com/${S.repo}/commit/${c.sha}`, "_blank", "noopener") : null })) });
+  // formalize.sh itself: waits, and its markers
+  const marks = [], spans = [];
+  for (const e of S.events) {
+    if (e.event === "wait") spans.push({ start: e.time, end: Math.min(+e.until, T), color: "--grid",
+      tip: () => tipLines("Waiting", e.reason, [`until ${fmtTime(+e.until, true)}`]) });
+    else if (["run", "stop", "stuck", "milestone", "done", "comparator", "interrupted"].includes(e.event)) {
+      const text = { run: "formalize.sh started", stop: "Stopped (formalize.sh stop)", stuck: "Stopped: " + (e.reason || ""),
+        milestone: "Milestone: the paper is formalized", done: "Done: everything is contributed",
+        comparator: "Comparator checks the headline results", interrupted: "Interrupted" }[e.event];
+      const color = { run: "--s1", stuck: "--critical", milestone: "--good", done: "--good", comparator: "--s3" }[e.event] || "--neutral";
+      marks.push({ t: e.time, color, shape: e.event, tip: () => tipLines(text, fmtTime(e.time, true)) });
+    }
+  }
+  if (marks.length || spans.length) L.push({ label: "formalize.sh", kind: "bars", items: spans, marks });
+  // the rounds, by slot
+  const slotKeys = [...new Set(S.rounds.map(r => r.slot))].sort((a, b) =>
+    (a === "bump") - (b === "bump") || (a == null) - (b == null) || (a ?? 0) - (b ?? 0));
+  for (const k of slotKeys) {
+    L.push({ label: slotName(k), kind: "bars", items: S.rounds.filter(r => r.slot === k).map(r => ({
+      start: r.start, end: r.end || T, color: outcomeOf(r).color, running: r.running,
+      text: short(r.job ? r.job.replace(/^Advance: /, "") : "", 80), tip: () => roundTip(r), click: () => openRound(r.id) })) });
+  }
+  for (const w of S.workers) {
+    L.push({ label: "Worker " + short(w.id.split("-").slice(1).join("-") || w.id, 10), kind: "bars", items: w.runs.map(r => ({
+      start: r.start, end: r.end || T, running: r.outcome === "running",
+      color: (OUTCOMES[r.outcome] || OUTCOMES.done).color, text: r.outcome === "nothing" ? "nothing landed" : "",
+      tip: () => tipLines(r.job, "Worker " + w.id + " · " + (OUTCOMES[r.outcome] || {}).label,
+        [`${fmtTime(r.start, true)} → ${r.end ? fmtTime(r.end) : "now"} (${fmtDur((r.end || T) - r.start)})`, `Cost ${fmtCost(r.cost, r.estimated)}`, ...(r.notes || [])]) })) });
+  }
+  const yours = S.others.filter(o => o.kind !== "Manual round"), manual = S.others.filter(o => o.kind === "Manual round");
+  const otherItem = o => ({ start: o.start, end: o.running ? T : o.end, color: "--s7", running: o.running, text: short(o.prompt, 60),
+    tip: () => tipLines(o.prompt || "(no prompt)", o.kind, [`${fmtTime(o.start, true)} → ${fmtTime(o.end)} (${fmtDur(o.end - o.start)})`, `Cost ${fmtCost(o.cost, o.estimated)}`]),
+    click: () => openRound(o.id) });
+  pack(yours, o => o.start, o => o.end).forEach((row, i) => L.push({ label: i ? "" : "Your sessions", kind: "bars", items: row.map(otherItem) }));
+  if (manual.length) L.push({ label: "Rounds by hand", kind: "bars", items: manual.map(otherItem) });
+  const prs = S.prs || [];
+  const prEnd = p => p.merged || p.closed || T;
+  pack(prs, p => p.created, prEnd).forEach((row, i) => L.push({ label: i ? "" : "Pull requests", kind: "bars", items: row.map(p => ({
+    start: p.created, end: prEnd(p), running: false,
+    color: p.state === "MERGED" ? "--good" : p.state === "OPEN" ? "--s1" : "--neutral",
+    text: `#${p.number}${p.item ? " " + p.item : ""}`,
+    tip: () => tipLines(p.title, `#${p.number}${p.item ? " · " + p.item : ""} · ${p.state.toLowerCase()}${p.review ? " · " + p.review.toLowerCase().replace(/_/g, " ") : ""}`,
+      [`Opened ${fmtTime(p.created, true)}`, p.merged ? `Merged ${fmtTime(p.merged, true)}` : p.closed ? `Closed ${fmtTime(p.closed, true)}` : null]),
+    click: () => window.open(p.url, "_blank", "noopener") })) }));
+  return L;
+}
+
+function niceStep(span, px) {
+  const want = span / Math.max(2, px / 95);
+  const steps = [60, 300, 600, 900, 1800, 3600, 7200, 10800, 21600, 43200, 86400, 172800, 604800, 2592000];
+  return steps.find(st => st >= want) || steps[steps.length - 1];
+}
+
+function renderTimeline() {
+  const box = document.getElementById("timeline");
+  const W = Math.max(500, box.clientWidth);
+  const LW = 128, PW = W - LW - 8, laneH = 24, top = 6;
+  const Ls = lanes();
+  const H = top + Ls.length * laneH + 26;
+  const x = t => LW + (t - TL.start) / (TL.end - TL.start) * PW;
+  const svg = s("svg", { width: W, height: H, viewBox: `0 0 ${W} ${H}` });
+  svg.append(s("defs", {}, s("clipPath", { id: "plot" }, s("rect", { x: LW, y: 0, width: PW, height: H }))));
+  // axis grid
+  const step = niceStep(TL.end - TL.start, PW);
+  const tz = -new Date().getTimezoneOffset() * 60;
+  const grid = s("g", {});
+  let prevDay = null;
+  for (let t = Math.ceil((TL.start + tz) / step) * step - tz; t <= TL.end; t += step) {
+    const X = x(t);
+    if (X < LW) continue;
+    grid.append(s("line", { x1: X, x2: X, y1: top, y2: H - 22, stroke: css("--grid"), "stroke-width": 1 }));
+    const d = new Date(t * 1000);
+    const day = d.toDateString();
+    let label = step >= 86400 ? d.toLocaleDateString([], { month: "short", day: "numeric" })
+      : d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+    if (step < 86400 && day !== prevDay) label = d.toLocaleDateString([], { month: "short", day: "numeric" }) + " " + label;
+    prevDay = day;
+    grid.append(s("text", { x: X, y: H - 8, "text-anchor": "middle" }, label));
+  }
+  svg.append(grid);
+  svg.append(s("line", { x1: LW, x2: LW + PW, y1: H - 22, y2: H - 22, stroke: css("--axis") }));
+  const plot = s("g", { "clip-path": "url(#plot)" });
+  Ls.forEach((lane, i) => {
+    const y0 = top + i * laneH;
+    if (lane.label) {
+      svg.append(s("text", { x: 0, y: y0 + laneH / 2 + 4, class: "lane-label" }, lane.label));
+      if (i) svg.append(s("line", { x1: 0, x2: LW + PW, y1: y0, y2: y0, stroke: css("--grid") }));
+    }
+    const bind = (el, it) => {
+      el.addEventListener("pointermove", ev => { if (!drag) showTip(ev, it.tip()); });
+      el.addEventListener("pointerleave", hideTip);
+      if (it.click) { el.style.cursor = "pointer"; el.addEventListener("click", ev => { if (!moved) it.click(); }); }
+    };
+    if (lane.kind === "ticks") {
+      for (const it of lane.items) {
+        const X = x(it.t);
+        if (X < LW - 4 || X > LW + PW + 4) continue;
+        const g = s("g", {});
+        g.append(s("rect", { x: X - 5, y: y0 + 2, width: 10, height: laneH - 4, fill: "transparent" }));
+        g.append(s("rect", { x: X - 1, y: y0 + 5, width: 2, height: laneH - 10, rx: 1, fill: css(it.color) }));
+        bind(g, it); plot.append(g);
+      }
+      return;
+    }
+    for (const it of lane.items) {
+      if (it.end < TL.start || it.start > TL.end) continue;
+      const X1 = x(it.start) + 1, X2 = Math.max(x(it.end) - 1, X1 + 3);
+      const g = s("g", {});
+      g.append(s("rect", { x: X1 - 2, y: y0 + 1, width: X2 - X1 + 4, height: laneH - 2, fill: "transparent" }));
+      const fill = css(it.color);
+      g.append(s("rect", { x: X1, y: y0 + 5, width: X2 - X1, height: laneH - 10, rx: 3, fill, opacity: it.running ? 0.85 : 1 }));
+      if (it.running) g.append(s("circle", { cx: X2, cy: y0 + laneH / 2, r: 4, fill, stroke: css("--surface"), "stroke-width": 2, class: "pulse" }));
+      if (it.text) {
+        const visX1 = Math.max(X1, LW), avail = Math.min(X2, LW + PW) - visX1 - 10;
+        const n = Math.floor(avail / 6.3);
+        if (n >= 5) {
+          const dark = ["--warning", "--neutral", "--grid"].includes(it.color);
+          g.append(s("text", { x: visX1 + 5, y: y0 + laneH / 2 + 4, style: `fill:${dark ? "#0b0b0b" : "#ffffff"};font-size:11px;pointer-events:none` }, short(it.text, n)));
+        }
+      }
+      bind(g, it); plot.append(g);
+    }
+    for (const m of lane.marks || []) {
+      const X = x(m.t), cy = y0 + laneH / 2;
+      if (X < LW - 6 || X > LW + PW + 6) continue;
+      const g = s("g", {});
+      g.append(s("rect", { x: X - 8, y: y0 + 1, width: 16, height: laneH - 2, fill: "transparent" }));
+      const fill = css(m.color), ring = css("--surface");
+      if (m.shape === "run") g.append(s("path", { d: `M${X - 4},${cy - 6} L${X + 6},${cy} L${X - 4},${cy + 6} Z`, fill, stroke: ring, "stroke-width": 1.5 }));
+      else if (m.shape === "comparator") g.append(s("path", { d: `M${X},${cy - 6} L${X + 6},${cy} L${X},${cy + 6} L${X - 6},${cy} Z`, fill, stroke: ring, "stroke-width": 1.5 }));
+      else if (m.shape === "milestone" || m.shape === "done") g.append(s("circle", { cx: X, cy, r: 6, fill, stroke: ring, "stroke-width": 2 }));
+      else g.append(s("rect", { x: X - 5, y: cy - 5, width: 10, height: 10, rx: 2, fill, stroke: ring, "stroke-width": 1.5 }));
+      bind(g, m); plot.append(g);
+    }
+  });
+  // now
+  const XN = x(now());
+  if (XN >= LW && XN <= LW + PW) {
+    plot.append(s("line", { x1: XN, x2: XN, y1: top, y2: H - 22, stroke: css("--s1"), "stroke-width": 1 }));
+    svg.append(s("text", { x: XN, y: H - 8 + 0, "text-anchor": "middle", style: "fill:var(--s1);font-weight:600" }, ""));
+  }
+  svg.append(plot);
+  // interaction: pan and zoom
+  svg.addEventListener("pointerdown", ev => {
+    if (ev.button !== 0) return;
+    drag = { x: ev.clientX, start: TL.start, end: TL.end }; moved = false;
+    svg.setPointerCapture(ev.pointerId); svg.classList.add("dragging");
+  });
+  svg.addEventListener("pointermove", ev => {
+    if (!drag) return;
+    const dx = ev.clientX - drag.x;
+    if (Math.abs(dx) > 3) moved = true;
+    if (!moved) return;
+    hideTip();
+    const dt = dx / PW * (drag.end - drag.start);
+    TL.start = drag.start - dt; TL.end = drag.end - dt; TL.follow = false;
+    scheduleTimeline();
+  });
+  const endDrag = () => { if (drag) { drag = null; svg.classList.remove("dragging"); if (moved) renderRanges(); setTimeout(() => moved = false, 0); } };
+  svg.addEventListener("pointerup", endDrag);
+  svg.addEventListener("pointercancel", endDrag);
+  svg.addEventListener("wheel", ev => {
+    if (!(ev.ctrlKey || ev.metaKey)) return;
+    ev.preventDefault();
+    const rect = svg.getBoundingClientRect();
+    const px = Math.min(Math.max(ev.clientX - rect.left, LW), LW + PW);
+    const t = TL.start + (px - LW) / PW * (TL.end - TL.start);
+    const f = Math.exp(Math.max(-0.5, Math.min(0.5, ev.deltaY * 0.002)));
+    TL.start = t - (t - TL.start) * f; TL.end = t + (TL.end - t) * f; TL.follow = false;
+    renderRanges(); scheduleTimeline();
+  }, { passive: false });
+  svg.addEventListener("dblclick", () => setRange(TL.range));
+  box.replaceChildren(svg);
+}
+let drag = null, moved = false, pending = false;
+function scheduleTimeline() { if (!pending) { pending = true; requestAnimationFrame(() => { pending = false; renderTimeline(); }); } }
+
+function renderLegend() {
+  const item = (color, label) => h("span", {}, h("i", { style: `background:var(${color})` }), label);
+  document.getElementById("tl-legend").replaceChildren(
+    item("--s1", "Running, or open"), item("--good", "Landed a commit, done, or merged"),
+    item("--neutral", "Nothing to do, no free area, or closed"), item("--warning", "No commit"),
+    item("--serious", "Setup problem"), item("--critical", "Failed (a usage limit?)"),
+    item("--s7", "Your sessions"), item("--grid", "formalize.sh waits"),
+    h("span", {}, h("i", { style: "background:var(--ink-2);width:2px" }), "Commit"));
+}
+
+// ---------- charts
+function axisTicks(max, n) {
+  if (max <= 0) return [0, 1];
+  const raw = max / n, mag = Math.pow(10, Math.floor(Math.log10(raw)));
+  const step = [1, 2, 2.5, 5, 10].map(m => m * mag).find(st => st >= raw);
+  const out = [];
+  for (let v = 0; v <= max + step * 0.001; v += step) out.push(+v.toFixed(10));
+  if (out[out.length - 1] < max) out.push(out[out.length - 1] + step);
+  return out;
+}
+function timeAxis(svg, x, t0, t1, PW, y) {
+  const step = niceStep(t1 - t0, PW * 0.8);
+  const tz = -new Date().getTimezoneOffset() * 60;
+  for (let t = Math.ceil((t0 + tz) / step) * step - tz; t <= t1; t += step) {
+    const d = new Date(t * 1000);
+    const label = step >= 86400 ? d.toLocaleDateString([], { month: "short", day: "numeric" }) : d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+    svg.append(s("text", { x: x(t), y, "text-anchor": "middle" }, label));
+  }
+}
+function tableView(id, head, rows) {
+  return h("div", { class: "scroll", style: "max-height:260px" }, h("table", {}, h("thead", {}, h("tr", {}, head.map((c, i) => h("th", { class: i ? "num" : "" }, c)))),
+    h("tbody", {}, rows.map(r => h("tr", {}, r.map((c, i) => h("td", { class: i ? "num" : "time" }, c)))))));
+}
+
+function costSeries() {
+  const ev = [];
+  for (const r of S.rounds) if (r.cost) ev.push({ t: r.end || now(), src: 0, c: r.cost });
+  for (const w of S.workers) for (const r of w.runs) if (r.cost) ev.push({ t: r.end || now(), src: 1, c: r.cost });
+  for (const o of S.others) if (o.cost) ev.push({ t: o.running ? now() : o.end, src: 2, c: o.cost });
+  ev.sort((a, b) => a.t - b.t);
+  const pts = [];
+  const acc = [0, 0, 0];
+  for (const e of ev) { acc[e.src] += e.c; pts.push({ t: e.t, v: [...acc] }); }
+  return pts;
+}
+
+function renderCostChart() {
+  const el = document.getElementById("cost-chart");
+  const pts = costSeries();
+  const names = ["Rounds", "Workers", "Your sessions"], colors = ["--s1", "--s2", "--s3"];
+  if (tables.cost) {
+    el.replaceChildren(tableView("cost", ["Time", ...names, "Total"], pts.slice().reverse().map(p =>
+      [fmtTime(p.t, true), ...p.v.map(v => fmtCost(v)), fmtCost(p.v[0] + p.v[1] + p.v[2])])));
+    return;
+  }
+  if (!pts.length) { el.replaceChildren(h("div", { class: "muted" }, "No cost recorded yet.")); return; }
+  const W = Math.max(300, el.clientWidth), H = 200, L = 46, R = 10, T = 8, B = 22, PW = W - L - R, PH = H - T - B;
+  const t0 = pts[0].t - (pts[pts.length - 1].t - pts[0].t) * 0.02 - 60, t1 = Math.max(now(), pts[pts.length - 1].t);
+  const max = Math.max(...pts.map(p => p.v[0] + p.v[1] + p.v[2]));
+  const ticks = axisTicks(max, 4), ymax = ticks[ticks.length - 1];
+  const x = t => L + (t - t0) / (t1 - t0) * PW, y = v => T + PH - v / ymax * PH;
+  const svg = s("svg", { width: W, height: H });
+  for (const v of ticks) {
+    svg.append(s("line", { x1: L, x2: L + PW, y1: y(v), y2: y(v), stroke: css(v ? "--grid" : "--axis") }));
+    svg.append(s("text", { x: L - 6, y: y(v) + 4, "text-anchor": "end" }, "$" + v));
+  }
+  timeAxis(svg, x, t0, t1, PW, H - 6);
+  // stacked steps
+  const stack = (p, k) => p.v.slice(0, k + 1).reduce((a, b) => a + b, 0);
+  // The step curve of the stack up to series k, as points from t0 to t1.
+  const curve = k => {
+    const out = [[x(t0), y(0)]];
+    let prev = 0;
+    for (const p of pts) { const v = k < 0 ? 0 : stack(p, k); out.push([x(p.t), y(prev)], [x(p.t), y(v)]); prev = v; }
+    out.push([x(t1), y(prev)]);
+    return out;
+  };
+  for (let k = 0; k < 3; k++) {
+    if (!pts.some(p => p.v[k] > 0)) continue;
+    const up = curve(k), low = curve(k - 1).reverse();
+    const d = "M" + up.concat(low).map(q => q.join(",")).join(" L") + " Z";
+    svg.append(s("path", { d, fill: css(colors[k]), "fill-opacity": 0.14 }));
+    svg.append(s("path", { d: "M" + up.map(q => q.join(",")).join(" L"), fill: "none", stroke: css(colors[k]), "stroke-width": 2, "stroke-linejoin": "round" }));
+  }
+  const total = pts[pts.length - 1].v.reduce((a, b) => a + b, 0);
+  svg.append(s("text", { x: L + PW - 2, y: Math.max(12, y(total) - 6), "text-anchor": "end", style: "fill:var(--ink);font-weight:600" }, fmtCost(total)));
+  crosshair(svg, L, T, PW, PH, x, t0, t1, pts.map(p => p.t), t => {
+    let p = null; for (const q of pts) if (q.t <= t) p = q;
+    const v = p ? p.v : [0, 0, 0];
+    return [h("div", { class: "k" }, fmtTime(t, true)), h("div", { class: "v" }, fmtCost(v[0] + v[1] + v[2]) + " in all"),
+      ...names.map((n, i) => h("div", { class: "row" }, h("span", { class: "key", style: `background:var(${colors[i]})` }), h("b", {}, fmtCost(v[i])), " ", h("span", { class: "k" }, n)))];
+  });
+  const leg = h("div", { class: "legend" }, names.map((n, i) => h("span", {}, h("i", { class: "line", style: `background:var(${colors[i]})` }), n)));
+  el.replaceChildren(svg, leg);
+}
+
+function crosshair(svg, L, T, PW, PH, x, t0, t1, times, content) {
+  const line = s("line", { x1: 0, x2: 0, y1: T, y2: T + PH, stroke: css("--ink-2"), "stroke-width": 1, visibility: "hidden" });
+  const hit = s("rect", { x: L, y: T, width: PW, height: PH, fill: "transparent" });
+  svg.append(line, hit);
+  hit.addEventListener("pointermove", ev => {
+    const r = svg.getBoundingClientRect();
+    let t = t0 + (ev.clientX - r.left - L) / PW * (t1 - t0);
+    // snap to the nearest data time
+    let best = null;
+    for (const q of times) if (best == null || Math.abs(q - t) < Math.abs(best - t)) best = q;
+    if (best != null && Math.abs(x(best) - (ev.clientX - r.left)) < 24) t = best;
+    line.setAttribute("x1", x(t)); line.setAttribute("x2", x(t)); line.setAttribute("visibility", "visible");
+    showTip(ev, content(t));
+  });
+  hit.addEventListener("pointerleave", () => { line.setAttribute("visibility", "hidden"); hideTip(); });
+}
+
+function renderSorryChart() {
+  const el = document.getElementById("sorry-chart");
+  const pts = S.progress.filter(p => p.sorry_count != null).map(p => ({ t: p.time, v: p.sorry_count, sha: p.sha, st: p.statuses }));
+  pts.push({ t: now(), v: S.sorry.sorries, live: true, st: S.headline.statuses });
+  if (tables.sorry) {
+    el.replaceChildren(tableView("sorry", ["Time", "Sorries", "Headline proved"], pts.slice().reverse().map(p =>
+      [p.live ? "now" : fmtTime(p.t, true), p.v, p.st ? `${p.st.proved || 0} / ${Object.values(p.st).reduce((a, b) => a + b, 0)}` : "–"])));
+    return;
+  }
+  if (pts.length < 2) { el.replaceChildren(h("div", { class: "muted" }, "formalization.yaml has no sorry_count yet.")); return; }
+  const W = Math.max(260, el.clientWidth), H = 200, L = 34, R = 10, T = 8, B = 22, PW = W - L - R, PH = H - T - B;
+  const t0 = pts[0].t, t1 = pts[pts.length - 1].t;
+  const ticks = axisTicks(Math.max(...pts.map(p => p.v), 1), 4), ymax = ticks[ticks.length - 1];
+  const x = t => L + (t - t0) / ((t1 - t0) || 1) * PW, y = v => T + PH - v / ymax * PH;
+  const svg = s("svg", { width: W, height: H });
+  for (const v of ticks) {
+    svg.append(s("line", { x1: L, x2: L + PW, y1: y(v), y2: y(v), stroke: css(v ? "--grid" : "--axis") }));
+    svg.append(s("text", { x: L - 6, y: y(v) + 4, "text-anchor": "end" }, v));
+  }
+  timeAxis(svg, x, t0, t1, PW, H - 6);
+  let d = "";
+  pts.forEach((p, i) => { d += i ? ` L${x(p.t)},${y(pts[i - 1].v)} L${x(p.t)},${y(p.v)}` : `M${x(p.t)},${y(p.v)}`; });
+  svg.append(s("path", { d: d + ` L${x(t1)},${y(0)} L${x(t0)},${y(0)} Z`, fill: css("--s1"), "fill-opacity": 0.10 }));
+  svg.append(s("path", { d, fill: "none", stroke: css("--s1"), "stroke-width": 2, "stroke-linejoin": "round" }));
+  const last = pts[pts.length - 1];
+  svg.append(s("circle", { cx: x(last.t), cy: y(last.v), r: 4, fill: css("--s1"), stroke: css("--surface"), "stroke-width": 2 }));
+  svg.append(s("text", { x: x(last.t) - 8, y: y(last.v) - 8, "text-anchor": "end", style: "fill:var(--ink);font-weight:600" }, last.v));
+  crosshair(svg, L, T, PW, PH, x, t0, t1, pts.map(p => p.t), t => {
+    let p = pts[0]; for (const q of pts) if (q.t <= t) p = q;
+    const tot = p.st ? Object.values(p.st).reduce((a, b) => a + b, 0) : 0;
+    return [h("div", { class: "k" }, p.live ? "now" : fmtTime(p.t, true)), h("div", { class: "v" }, `${p.v} sorr${p.v === 1 ? "y" : "ies"}`),
+      tot ? h("div", { class: "k" }, `${p.st.proved || 0} / ${tot} headline results proved`) : null].filter(Boolean);
+  });
+  el.replaceChildren(svg);
+}
+
+function jobRows() {
+  const m = new Map();
+  const add = (k, c) => { if (!c) return; const e = m.get(k) || { cost: 0, n: 0 }; e.cost += c; e.n++; m.set(k, e); };
+  for (const r of S.rounds) {
+    let k = r.slot === "bump" ? "Bump" : r.outcome === "nothing" ? (/No free area/.test(r.job || "") ? "No free area" : "Nothing to do")
+      : ["failed", "setup"].includes(r.outcome) ? "Failed or setup" : (r.kind || "Other round");
+    add(k, r.cost);
+  }
+  for (const w of S.workers) for (const r of w.runs) add("Workers", r.cost);
+  for (const o of S.others) add(o.kind === "Manual round" ? "Rounds by hand" : "Your sessions", o.cost);
+  return [...m.entries()].map(([k, e]) => ({ k, ...e })).sort((a, b) => b.cost - a.cost);
+}
+function renderJobsChart() {
+  const el = document.getElementById("jobs-chart");
+  const rows = jobRows();
+  if (tables.jobs) { el.replaceChildren(tableView("jobs", ["Job", "Sessions", "Cost", "Per session"], rows.map(r => [r.k, r.n, fmtCost(r.cost), fmtCost(r.cost / r.n)]))); return; }
+  if (!rows.length) { el.replaceChildren(h("div", { class: "muted" }, "No cost recorded yet.")); return; }
+  const W = Math.max(260, el.clientWidth), LW = 132, RW = 58, bh = 16, gap = 10, T = 4;
+  const H = T + rows.length * (bh + gap);
+  const max = Math.max(...rows.map(r => r.cost));
+  const svg = s("svg", { width: W, height: H });
+  rows.forEach((r, i) => {
+    const y0 = T + i * (bh + gap), w = Math.max(2, (r.cost / max) * (W - LW - RW));
+    const g = s("g", {});
+    g.append(s("rect", { x: 0, y: y0 - gap / 2, width: W, height: bh + gap, fill: "transparent" }));
+    g.append(s("text", { x: LW - 8, y: y0 + bh - 4, "text-anchor": "end", class: "lane-label" }, short(r.k.replace("Refactor pull request", "Refactor PR"), 19)));
+    g.append(s("path", { d: `M${LW},${y0} h${Math.max(0, w - 4)} a4,4 0 0 1 4,4 v${bh - 8} a4,4 0 0 1 -4,4 h${-Math.max(0, w - 4)} Z`, fill: css("--s1") }));
+    g.append(s("text", { x: LW + w + 6, y: y0 + bh - 4, style: "fill:var(--ink)" }, fmtCost(r.cost)));
+    g.addEventListener("pointermove", ev => showTip(ev, tipLines(fmtCost(r.cost), r.k, [`${r.n} session${r.n === 1 ? "" : "s"} · ${fmtCost(r.cost / r.n)} each`])));
+    g.addEventListener("pointerleave", hideTip);
+    svg.append(g);
+  });
+  el.replaceChildren(svg);
+}
+
+// ---------- tables
+function table(head, rows, opts) {
+  return h("table", {}, h("thead", {}, h("tr", {}, head.map(c => h("th", { class: c.num ? "num" : "" }, c.label || c)))),
+    h("tbody", {}, rows));
+}
+function renderRounds() {
+  const rs = S.rounds.slice().reverse();
+  const c = costs();
+  document.getElementById("rounds-note").textContent = `${S.rounds.length} rounds · ${fmtCost(c.rounds, c.est)}` +
+    (S.has_events ? "" : " · reconstructed from the round logs and the sessions (this run predates events.jsonl)");
+  const rows = rs.map(r => h("tr", { class: "click", onclick: () => openRound(r.id) },
+    h("td", { class: "time" }, fmtTime(r.start)), h("td", { style: "white-space:nowrap" }, slotName(r.slot)),
+    h("td", {}, jobText(r), r.blocked.length ? h("div", { class: "err" }, "Blocked: " + r.blocked.join("; ")) : null,
+      r.setup.length ? h("div", { class: "err" }, "Setup problem: " + r.setup.join("; ")) : null),
+    h("td", {}, badge(outcomeOf(r))),
+    h("td", { class: "num" }, fmtDur((r.end || now()) - r.start)), h("td", { class: "num" }, fmtCost(r.cost, r.estimated)),
+    h("td", { class: "time" }, r.commit ? (S.repo ? h("a", { href: `https://github.com/${S.repo}/commit/${r.commit.sha}`, target: "_blank", rel: "noopener", onclick: e => e.stopPropagation() }, r.commit.sha.slice(0, 7)) : r.commit.sha.slice(0, 7)) : "–")));
+  document.getElementById("rounds").replaceChildren(rs.length ? table(["Start", "Slot", "Job", "Outcome", { label: "Duration", num: 1 }, { label: "Cost", num: 1 }, "Commit"], rows)
+    : h("div", { class: "muted" }, "No round yet."));
+}
+function renderPRs() {
+  const el = document.getElementById("prs");
+  document.getElementById("prs-note").textContent = S.gh_error ? S.gh_error : "";
+  if (!S.prs) { el.replaceChildren(h("div", { class: "muted" }, S.gh_error || "Asking GitHub…")); return; }
+  const items = new Map(S.items.map(i => [i.id, i]));
+  const rows = S.prs.slice().reverse().map(p => h("tr", { class: "click", onclick: () => window.open(p.url, "_blank", "noopener") },
+    h("td", {}, h("a", { href: p.url, target: "_blank", rel: "noopener", onclick: e => e.stopPropagation() }, "#" + p.number)),
+    h("td", {}, p.item || "–"), h("td", {}, p.title, p.item && items.get(p.item) ? h("div", { class: "muted", style: "font-size:12px" }, short(items.get(p.item).item, 160)) : null),
+    h("td", {}, badge({ label: p.state.toLowerCase() + (p.draft ? " (draft)" : ""), color: p.state === "MERGED" ? "--good" : p.state === "OPEN" ? "--s1" : "--neutral" }),
+      p.review ? h("div", { class: "muted", style: "font-size:12px" }, p.review.toLowerCase().replace(/_/g, " ")) : null),
+    h("td", { class: "time" }, fmtTime(p.created, true)), h("td", { class: "time" }, p.merged ? fmtTime(p.merged, true) : p.closed ? fmtTime(p.closed, true) : "–"),
+    h("td", { class: "num" }, fmtDur((p.merged || p.closed || now()) - p.created))));
+  el.replaceChildren(S.prs.length ? table(["PR", "Item", "Title", "State", "Opened", "Merged or closed", { label: "Open for", num: 1 }], rows)
+    : h("div", { class: "muted" }, "No pull request yet."));
+}
+function renderWorkers() {
+  const el = document.getElementById("workers");
+  if (!S.workers.length) { el.replaceChildren(h("div", { class: "muted" }, "No worker has run for this paper yet.")); return; }
+  el.replaceChildren(...S.workers.map(w => h("div", {},
+    h("div", { style: "margin-bottom:6px" }, h("b", {}, w.id), " · ", w.state || "?", w.alive ? " · alive" : "", w.enabled === false ? " · off" : "",
+      w.detail ? h("span", { class: "muted" }, " · " + w.detail) : null),
+    h("div", { class: "scroll", style: "max-height:260px" }, table(["Start", "Job", "Outcome", { label: "Duration", num: 1 }, { label: "Cost", num: 1 }],
+      w.runs.slice().reverse().map(r => h("tr", {}, h("td", { class: "time" }, fmtTime(r.start)), h("td", {}, r.job, (r.notes || []).map(n => h("div", { class: "muted", style: "font-size:12px" }, n))),
+        h("td", {}, badge(OUTCOMES[r.outcome] || { label: r.outcome, color: "--neutral" })),
+        h("td", { class: "num" }, fmtDur((r.end || now()) - r.start)), h("td", { class: "num" }, fmtCost(r.cost, r.estimated)))))))));
+}
+function renderItems() {
+  const prByItem = new Map((S.prs || []).map(p => [p.item, p]));
+  const rows = S.items.map(i => {
+    const p = prByItem.get(i.id);
+    return h("tr", {}, h("td", {}, i.id), h("td", {}, i.item), h("td", {}, i.tag), h("td", {}, i.link.replace(/`/g, "")),
+      h("td", {}, p ? h("a", { href: p.url, target: "_blank", rel: "noopener" }, `${i.status} (${p.state.toLowerCase()})`) : i.status));
+  });
+  document.getElementById("items").replaceChildren(S.items.length ? table(["Id", "Item", "Tag", "Link", "Status"], rows)
+    : h("div", { class: "muted" }, "PAPER_ROADMAP.md has no items yet."));
+}
+function renderOthers() {
+  const rows = S.others.slice().reverse().map(o => h("tr", { class: "click", onclick: () => openRound(o.id) },
+    h("td", { class: "time" }, fmtTime(o.start, true)), h("td", {}, o.kind), h("td", {}, o.prompt || "–"),
+    h("td", { class: "num" }, fmtDur(o.end - o.start)), h("td", { class: "num" }, fmtCost(o.cost, o.estimated))));
+  document.getElementById("others").replaceChildren(S.others.length ? table(["Start", "Kind", "First prompt", { label: "Duration", num: 1 }, { label: "Cost", num: 1 }], rows)
+    : h("div", { class: "muted" }, "None."));
+}
+function renderConsole() {
+  const pre = document.getElementById("console-text");
+  const atBottom = pre.scrollTop + pre.clientHeight >= pre.scrollHeight - 4;
+  pre.textContent = S.console || "No output yet: formalize.sh writes it from its next run.";
+  if (atBottom) pre.scrollTop = pre.scrollHeight;
+}
+
+// ---------- the drawer
+let openId = null;
+async function openRound(id) {
+  openId = id;
+  history.replaceState(null, "", "#round=" + encodeURIComponent(id));
+  const drawer = document.getElementById("drawer");
+  drawer.classList.add("open"); drawer.setAttribute("aria-hidden", "false");
+  document.getElementById("d-title").textContent = "Loading…";
+  await refreshDrawer();
+}
+async function refreshDrawer() {
+  if (!openId) return;
+  let r;
+  try { r = await (await fetch("api/round?id=" + encodeURIComponent(openId))).json(); } catch (e) { return; }
+  if (openId == null) return;
+  const body = document.getElementById("d-body");
+  const keepScroll = body.scrollTop;
+  document.getElementById("d-title").textContent = r.job || r.prompt || r.id;
+  const T = r.end || now();
+  const dl = h("dl", {},
+    h("dt", {}, "Where"), h("dd", {}, r.slot !== undefined ? slotName(r.slot) : (r.kind || "")),
+    r.outcome ? [h("dt", {}, "Outcome"), h("dd", {}, badge(outcomeOf(r)))] : null,
+    h("dt", {}, "Time"), h("dd", {}, `${fmtTime(r.start, true)} → ${r.running ? "now" : fmtTime(T, true)} (${fmtDur(T - r.start)})`),
+    h("dt", {}, "Cost"), h("dd", {}, fmtCost(r.cost, r.estimated), r.tokens ? h("span", { class: "muted" },
+      ` · output ${fmtTok(r.tokens.output)}, cache read ${fmtTok(r.tokens.cache_read)}, cache write ${fmtTok(r.tokens.cache_write)}, input ${fmtTok(r.tokens.input)}`) : null),
+    r.models ? [h("dt", {}, "Models"), h("dd", {}, r.models.join(", "))] : null,
+    r.commit ? [h("dt", {}, "Commit"), h("dd", {}, S.repo ? h("a", { href: `https://github.com/${S.repo}/commit/${r.commit.sha}`, target: "_blank", rel: "noopener" }, r.commit.sha.slice(0, 7)) : r.commit.sha.slice(0, 7), " ", r.commit.subject)] : null,
+    r.claim ? [h("dt", {}, "Claim"), h("dd", {}, r.claim)] : null,
+    r.session || r.transcript ? [h("dt", {}, "Session"), h("dd", {}, h("code", {}, r.session || r.id), r.transcript ? h("div", { class: "muted", style: "font-size:12px" }, r.transcript) : null)] : null,
+    r.id && r.id.endsWith(".log") ? [h("dt", {}, "Log"), h("dd", {}, h("code", {}, ".tauceti/" + r.id))] : null);
+  const parts = [dl];
+  if (r.blocked && r.blocked.length) parts.push(h("div", { class: "err" }, "Blocked: " + r.blocked.join("; ")));
+  if (r.log != null) parts.push(h("h4", {}, r.running ? "Log (claude -p writes it at the end)" : "Log: what the round reported"), h("pre", {}, r.log || "(empty)"));
+  else if (r.last_text) parts.push(h("h4", {}, "Last message"), h("pre", {}, r.last_text));
+  if (r.running && r.last_text && r.log != null) parts.push(h("h4", {}, "Last message so far"), h("pre", {}, r.last_text));
+  if (r.tools && r.tools.length) {
+    parts.push(h("h4", {}, `Tool calls (${r.tools.length})`));
+    parts.push(h("table", { class: "tools" }, h("tbody", {}, r.tools.slice().reverse().map(a =>
+      h("tr", {}, h("td", { class: "time" }, fmtTime(a.time)), h("td", { class: "tool" }, a.tool), h("td", {}, a.desc))))));
+  } else if (!r.session && r.id && r.id.endsWith(".log")) parts.push(h("p", { class: "muted" }, "No Claude Code session found for this round."));
+  body.replaceChildren(...parts);
+  body.scrollTop = keepScroll;
+}
+function closeDrawer() {
+  openId = null;
+  history.replaceState(null, "", location.pathname);
+  const d = document.getElementById("drawer");
+  d.classList.remove("open"); d.setAttribute("aria-hidden", "true");
+}
+document.getElementById("d-close").addEventListener("click", closeDrawer);
+document.addEventListener("keydown", e => { if (e.key === "Escape") closeDrawer(); });
+
+// ---------- theme, tables, refresh
+document.getElementById("theme").addEventListener("click", () => {
+  const cur = document.documentElement.dataset.theme || (matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light");
+  document.documentElement.dataset.theme = cur === "dark" ? "light" : "dark";
+  localStorage.setItem("formalize-theme", document.documentElement.dataset.theme);
+  renderAll();
+});
+if (localStorage.getItem("formalize-theme")) document.documentElement.dataset.theme = localStorage.getItem("formalize-theme");
+for (const b of document.querySelectorAll("button[data-table]")) {
+  b.addEventListener("click", () => {
+    tables[b.dataset.table] = !tables[b.dataset.table];
+    b.setAttribute("aria-pressed", tables[b.dataset.table] ? "true" : "false");
+    b.textContent = tables[b.dataset.table] ? "Chart" : "Table";
+    renderAll();
+  });
+}
+
+function renderAll() {
+  if (!S) return;
+  renderHeader(); renderTiles(); renderSlots();
+  if (TL.follow || !TL.end) applyRange();
+  renderRanges(); renderTimeline(); renderLegend();
+  renderCostChart(); renderSorryChart(); renderJobsChart();
+  renderRounds(); renderPRs(); renderWorkers(); renderItems(); renderOthers(); renderConsole();
+}
+
+async function refresh() {
+  try {
+    const r = await fetch("api/state");
+    const data = await r.json();
+    data.fetched = Date.now() / 1000;
+    const first = !S;
+    S = data;
+    if (first) {
+      const [lo, hi] = extent();
+      TL.range = hi - lo > 3 * 86400 ? 86400 : null;
+    }
+    renderAll();
+    if (first && location.hash.startsWith("#round=")) openRound(decodeURIComponent(location.hash.slice(7)));
+    else refreshDrawer();
+  } catch (e) {
+    const st = document.getElementById("status");
+    st.replaceChildren(h("span", { class: "dot", style: "background:var(--critical)" }), h("span", {}, "The dashboard server does not answer"));
+  }
+}
+let resizeTimer = null;
+addEventListener("resize", () => { clearTimeout(resizeTimer); resizeTimer = setTimeout(renderAll, 150); });
+refresh();
+setInterval(refresh, 10000);
+</script>
+</body>
+</html>

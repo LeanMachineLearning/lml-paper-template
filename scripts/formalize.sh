@@ -6,6 +6,10 @@
 #        scripts/formalize.sh stop    stop it, and its workers
 #        scripts/formalize.sh status  show the workers' state
 #        scripts/formalize.sh logs ID show a worker's log
+#        scripts/formalize.sh ui [--port N]
+#                                     follow it in the browser: the rounds and their slots, the
+#                                     commits, the pull requests, the workers, the costs, on one
+#                                     timeline (scripts/dashboard.py; Ctrl-C stops the dashboard only)
 #
 # Run it in a terminal or tmux, outside any agent session, and leave it running. On your
 # subscription, it drives:
@@ -32,7 +36,8 @@
 #
 # It also stops, saying why, when the rounds cannot work: Claude Code does not trust the folder (run
 # `claude` in it once), a round ends with `Setup problem: …`, or three rounds in a row commit
-# nothing. Logs go to .tauceti/.
+# nothing. Logs go to .tauceti/: the round logs, the script's own output (formalize.log) and what it
+# did (events.jsonl), which the dashboard reads.
 set -euo pipefail
 
 root="$(git rev-parse --show-toplevel)"
@@ -40,6 +45,20 @@ cd "$root"
 state="$root/.tauceti"
 mkdir -p "$state"
 cfg="$state/workers.toml"
+
+# The dashboard: it reads what the runs leave in .tauceti/, while one runs or after.
+if [ "${1:-}" = ui ]; then shift; exec python3 scripts/dashboard.py --root "$root" "$@"; fi
+
+# What the run does, for the dashboard: `event NAME KEY=VALUE…` appends one JSON line to
+# .tauceti/events.jsonl. Each round has its own Claude Code session id, by which the dashboard finds
+# its transcript, and so its cost.
+event() {
+  python3 -c 'import json, sys, time
+e = {"time": time.time(), "event": sys.argv[1]}
+e.update(a.split("=", 1) for a in sys.argv[2:])
+print(json.dumps(e))' "$@" >> "$state/events.jsonl" 2> /dev/null || true
+}
+new_session() { python3 -c 'import uuid; print(uuid.uuid4())'; }
 
 # How many rounds may run at once while the paper is formalized: .tauceti/agents, which the end of
 # phase 1 writes and `--agents N` changes; 1 without it.
@@ -133,6 +152,7 @@ if [ "${1:-}" = stop ]; then
     rm -f "$state/loop.pid"
   fi
   workers_stop
+  event stop
   echo "Stopped the paper loop, its round, the workers and their manager."
   exit 0
 fi
@@ -149,7 +169,15 @@ echo $$ > "$state/loop.pid"
 trap 'rounds_stop; watch_stop; rm -f "$state/loop.pid"' EXIT
 # One Ctrl-C stops the script. claude and the Tau Ceti tools catch it and exit normally, and bash
 # goes on with the script after such a child unless the script traps the signal itself.
-trap 'echo; echo "$(date "+%F %T") interrupted"; exit 130' INT TERM
+trap 'event interrupted; echo; echo "$(date "+%F %T") interrupted"; exit 130' INT TERM
+
+# The output also goes to .tauceti/formalize.log, for the dashboard. The tee processes ignore the
+# Ctrl-C and the TERM of `formalize.sh stop`, which reach the whole process group: they end once the
+# script has written its last lines.
+exec > >(trap '' INT TERM; exec tee -a "$state/formalize.log") \
+  2> >(trap '' INT TERM; exec tee -a "$state/formalize.log" >&2)
+echo "$(date '+%F %T') formalize.sh starts, with up to $agents round(s) at once; follow it with scripts/formalize.sh ui"
+event run pid=$$ agents="$agents"
 
 # What the paper loop needs. The workers report their own problems in their logs
 # (`scripts/formalize.sh logs <id>`). `tauceti doctor` is not run: it checks LMLExplore's own setup,
@@ -192,6 +220,7 @@ workers_watch() {
 # Stop rather than spend rounds on a setup the rounds cannot fix. The workers keep running;
 # `scripts/formalize.sh stop` stops them too.
 stuck() {
+  event stuck reason="$1"
   echo "$(date '+%F %T') stopped: $1" >&2
   echo "Fix it, then run scripts/formalize.sh again. The round logs are in $state/." >&2
   exit 1
@@ -205,12 +234,29 @@ nothing_to_do() {
 # One round; its log is $log. Returns 1 when claude failed (a usage limit?) and it waited.
 round() {
   log="$state/round-$(date +%Y%m%d-%H%M%S).log"
+  local sid before outcome commit=""
+  sid=$(new_session)
+  before=$(git rev-parse HEAD)
   echo "$(date '+%F %T') round, log in $log"
-  if ! claude -p --permission-mode auto "/lml:formalize-paper round" > "$log" 2>&1; then
+  event round log="$(basename "$log")" session="$sid"
+  if ! claude -p --permission-mode auto --session-id "$sid" "/lml:formalize-paper round" > "$log" 2>&1; then
+    event end log="$(basename "$log")" outcome=failed
     echo "  the round failed (a usage limit?); retrying in 15 minutes"
+    event wait until=$(( $(date +%s) + 900 )) reason="the round failed (a usage limit?)"
     sleep 900
     return 1
   fi
+  if grep -q "has not been trusted\|^Setup problem:" "$log"; then
+    outcome=setup
+  elif nothing_to_do; then
+    outcome=nothing
+  elif [ "$(git rev-parse HEAD)" != "$before" ]; then
+    outcome=landed
+    commit=$(git rev-parse HEAD)
+  else
+    outcome=idle
+  fi
+  event end log="$(basename "$log")" outcome="$outcome" commit="$commit"
   tail -n 3 "$log" | grep -v "^Blocked:" | sed 's/^/  /'
   # Claude Code applies the permission list of .claude/settings.json only in a trusted folder.
   if grep -q "has not been trusted" "$log"; then
@@ -240,11 +286,18 @@ site() {
 # Everything is merged: the final bump, then stop.
 finish() {
   echo "$(date '+%F %T') everything is contributed: the final bump"
-  if ! claude -p --permission-mode auto "/lml:formalize-paper bump" > "$state/bump.log" 2>&1; then
+  local sid
+  sid=$(new_session)
+  event bump log=bump.log session="$sid"
+  if claude -p --permission-mode auto --session-id "$sid" "/lml:formalize-paper bump" > "$state/bump.log" 2>&1; then
+    event end log=bump.log outcome=done commit="$(git rev-parse HEAD)"
+  else
+    event end log=bump.log outcome=failed
     echo "the bump failed, see $state/bump.log" >&2
   fi
   scripts/literature-links.sh || echo "the literature links were not recorded" >&2
   workers_stop
+  event done
   echo "Done: the paper is formalized, and its contributions are in LMLExplore."
   site
   exit 0
@@ -254,6 +307,7 @@ finish() {
 milestone() {
   slots_remove
   git rev-parse HEAD > "$state/formalized"
+  event milestone commit="$(git rev-parse HEAD)"
   # The links of the formalized paper, in literature/annotations.jsonl, once CI has published them.
   scripts/literature-links.sh || echo "the literature links were not recorded" >&2
   local left
@@ -311,6 +365,7 @@ if [ -f "$state/formalized" ] && ! sorry_left; then
         continue
       fi
     fi
+    event wait until=$(( $(date +%s) + 1800 )) reason="nothing to do until the pull requests, LMLRoadmaps or the waiting items change"
     sleep 1800
   done
 fi
@@ -396,7 +451,7 @@ tagging() {
 
 # Start a round in slot k, and return once it has claimed its job, or ended.
 start_round() {
-  local k=$1 dir="$slots/$1" j
+  local k=$1 dir="$slots/$1" j sid
   # A slot with no work left starts from the branch.
   slot_busy "$k" || git -C "$dir" merge -q --ff-only "$(git rev-parse HEAD)"
   rm -rf "$dir/.tauceti/claim" "$dir/.tauceti/claims"
@@ -409,9 +464,11 @@ start_round() {
   sbase[$k]=$(git -C "$dir" rev-parse HEAD)
   shead[$k]=$(git rev-parse HEAD)
   slog[$k]="$state/round-$(date +%Y%m%d-%H%M%S)-$k.log"
+  sid=$(new_session)
   echo "$(date '+%F %T') round in slot $k, log in ${slog[$k]}"
+  event round log="$(basename "${slog[$k]}")" slot="$k" session="$sid"
   # The refactor pull requests' clone of LMLExplore is the main checkout's.
-  ( cd "$dir" && exec claude -p --permission-mode auto "/lml:formalize-paper round $k" \
+  ( cd "$dir" && exec claude -p --permission-mode auto --session-id "$sid" "/lml:formalize-paper round $k" \
       --add-dir "$state/LMLExplore" ) \
     > "${slog[$k]}" 2>&1 &
   rpid[$k]=$!
@@ -422,8 +479,9 @@ start_round() {
 # nothing, landed or idle), `pause` (no round starts before), `rest` (no round starts before the
 # next 30-minute check) and `halt` (no round starts, and the loop stops once the others end).
 end_round() {
-  local k=$1 dir="$slots/$1" log=${slog[$1]} status=0 j others=0
+  local k=$1 dir="$slots/$1" log=${slog[$1]} status=0 j others=0 job commit=""
   wait "${rpid[$k]}" || status=$?
+  job=$(head -n 1 "$dir/.tauceti/claim" 2> /dev/null || true)
   rpid[$k]=""
   for j in $(seq "$agents"); do
     if [ -n "${rpid[$j]:-}" ]; then others=$((others + 1)); fi
@@ -432,6 +490,8 @@ end_round() {
     echo "  slot $k: the round failed (a usage limit?); no round starts for 15 minutes"
     pause=$(( $(date +%s) + 900 ))
     outcome=failed
+    event end log="$(basename "$log")" slot="$k" exit="$status" outcome=failed job="$job"
+    event wait until="$pause" reason="a round failed (a usage limit?)"
     slot_busy "$k" || rm -f "$dir/.tauceti/claim"
     return 0
   fi
@@ -463,6 +523,8 @@ Run claude once in $dir and accept the trust dialog."
   else
     outcome=idle
   fi
+  [ "$outcome" != landed ] || commit=$(git -C "$dir" rev-parse HEAD)
+  event end log="$(basename "$log")" slot="$k" exit=0 outcome="$outcome" job="$job" commit="$commit"
   case "$outcome" in
     landed|nothing) idle=0 ;;
     idle)
@@ -500,6 +562,7 @@ parallel() {
       [ -z "$halt" ] || stuck "$halt"
       if ! sorry_left; then
         echo "$(date '+%F %T') no sorry left: comparator checks the headline results (10 to 15 minutes)"
+        event comparator
         if scripts/finished.sh paper; then milestone; fi
         stuck "no sorry is left, but comparator does not verify the headline results: see
 $state/comparator.log. A statement may differ from its challenge."
@@ -508,6 +571,7 @@ $state/comparator.log. A statement may differ from its challenge."
         if grep -q 'status: "blocked"' formalization.yaml; then
           echo "  Headline results are still blocked: run claude in $root and type /lml:formalize-paper decide."
         fi
+        event wait until=$(( $(date +%s) + 1800 )) reason="nothing to do"
         sleep 1800
         rest=""
       fi
@@ -542,6 +606,7 @@ while true; do
   round || continue
   if ! sorry_left; then
     echo "$(date '+%F %T') no sorry left: comparator checks the headline results (10 to 15 minutes)"
+    event comparator
     if scripts/finished.sh paper; then milestone; fi
     stuck "no sorry is left, but comparator does not verify the headline results: see
 $state/comparator.log. A statement may differ from its challenge."
@@ -551,6 +616,7 @@ $state/comparator.log. A statement may differ from its challenge."
     if grep -q 'status: "blocked"' formalization.yaml; then
       echo "  Headline results are still blocked: run claude in $root and type /lml:formalize-paper decide."
     fi
+    event wait until=$(( $(date +%s) + 1800 )) reason="nothing to do"
     sleep 1800
     continue
   fi

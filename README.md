@@ -54,4 +54,6 @@ The workflow is the `formalize-paper` skill of the `lml` Claude Code plugin
 statements) is done in a Claude Code session. After it, `scripts/formalize.sh`, in a terminal or
 tmux, proves the rest and sends the reusable parts to LMLExplore, with one agent or, as the end of
 phase 1 chose (`--agents N` changes it), several agents on independent areas of the blueprint, each
-in its own worktree under `.tauceti/slots/`.
+in its own worktree under `.tauceti/slots/`. `scripts/formalize.sh ui` follows it in the browser,
+during a run or after it: the rounds and their slots, the commits, the pull requests to LMLExplore,
+the Tau Ceti workers and the costs, on one timeline.
